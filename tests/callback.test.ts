@@ -317,6 +317,83 @@ describe('createOAuthCallbackHandler — client-binding validation (auth-code in
     expect(res.headers.location).toBeUndefined();
   });
 
+  // ── Loopback redirect on a port other than the registered one (RFC 8252 §7.3) ──
+  const VS_CODE_LOOPBACK = ['http://127.0.0.1/', 'http://127.0.0.1:33418/'];
+
+  it('forwards the code to a loopback redirect that differs from the registration only in the port', async () => {
+    const codec = new OAuthStateCodec(SECRET);
+    const store = buildStore();
+    const registered = await store.registerClient({ redirect_uris: VS_CODE_LOOPBACK });
+    const token = codec.encode({
+      browserBinding,
+      clientState: 'abc',
+      clientRedirectUri: 'http://127.0.0.1:61745/',
+      clientId: registered.client_id,
+    });
+    const res = await request(buildAppWithStore(codec, store))
+      .get('/oauth/callback')
+      .set('Cookie', `${COOKIE_NAME}=${NONCE}`)
+      .query({ code: 'CODE1', state: token });
+    expect(res.status).toBe(302);
+    const u = new URL(res.headers.location as string);
+    expect(u.origin + u.pathname).toBe('http://127.0.0.1:61745/');
+    expect(
+      codec.authorizationCodes.decode(
+        u.searchParams.get('code') ?? '',
+        registered.client_id,
+        'http://127.0.0.1:61745/',
+      ),
+    ).toBe('CODE1');
+  });
+
+  it.each([
+    'http://localhost:61745/',
+    'https://127.0.0.1:61745/',
+    'http://127.0.0.1:61745/other',
+    'http://127.0.0.1:61745/?x=1',
+    'http://user:secret@127.0.0.1:61745/',
+    'http://127.0.0.1:61745/#frag',
+    'http://127.1:61745/',
+  ])('returns 400 (code NOT leaked) for a loopback redirect that differs in more than the port: %s', async (uri) => {
+    const codec = new OAuthStateCodec(SECRET);
+    const store = buildStore();
+    const registered = await store.registerClient({ redirect_uris: VS_CODE_LOOPBACK });
+    const token = codec.encode({
+      browserBinding,
+      clientState: 'abc',
+      clientRedirectUri: uri,
+      clientId: registered.client_id,
+    });
+    const res = await request(buildAppWithStore(codec, store))
+      .get('/oauth/callback')
+      .set('Cookie', `${COOKIE_NAME}=${NONCE}`)
+      .query({ code: 'STOLEN', state: token });
+    expect(res.status).toBe(400);
+    expect(res.headers.location).toBeUndefined();
+    expect(res.text).not.toContain('STOLEN');
+  });
+
+  it('returns 400 for another loopback port when dcrRedirectUriPatterns pins the port', async () => {
+    const codec = new OAuthStateCodec(SECRET);
+    const registered = await buildStore().registerClient({ redirect_uris: VS_CODE_LOOPBACK });
+    const store = new StatelessDcrClientStore('xsuaa-client', 'xsuaa-secret', SECRET, {
+      dcrRedirectUriPatterns: ['http://127.0.0.1:33418/**'],
+    });
+    const token = codec.encode({
+      browserBinding,
+      clientState: 'abc',
+      clientRedirectUri: 'http://127.0.0.1:61745/',
+      clientId: registered.client_id,
+    });
+    const res = await request(buildAppWithStore(codec, store))
+      .get('/oauth/callback')
+      .set('Cookie', `${COOKIE_NAME}=${NONCE}`)
+      .query({ code: 'STOLEN', state: token });
+    expect(res.status).toBe(400);
+    expect(res.headers.location).toBeUndefined();
+    expect(res.text).not.toContain('STOLEN');
+  });
+
   // ── Shared pre-registered XSUAA default client (Manual-mode clients) ──
   const DEFAULT_CLIENT_ID = 'xsuaa-client';
 

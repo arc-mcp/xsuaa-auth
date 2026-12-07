@@ -45,6 +45,7 @@ import { noopLogger } from './logger.js';
 import {
   matchesDcrRedirectPattern,
   matchesRedirectPattern,
+  matchesRegisteredDcrRedirectUri,
   validateRedirectUri,
   XSUAA_DEFAULT_REDIRECT_URI_PATTERNS,
   XSUAA_DEFAULT_REDIRECT_URIS,
@@ -154,6 +155,8 @@ export interface StatelessDcrClientStoreOptions {
    * `invalid_client_metadata`). This only narrows the base scheme policy and
    * does not cover the pre-registered default client. Earlier client IDs are
    * filtered at lookup; widening the list restores previously excluded URIs.
+   * The URI of an authorization request must match as well, so a loopback
+   * request on another port needs a pattern that allows that port.
    * An empty array rejects every DCR redirect but leaves /register mounted.
    * Default: unset (no additional restriction). Approval is always required.
    */
@@ -426,7 +429,9 @@ export class StatelessDcrClientStore implements OAuthRegisteredClientsStore {
    *    an unlisted URI even if `/authorize` ran on a different instance.
    *  - DCR (`mcp-…`) client → must be one of the redirect_uris baked immutably
    *    into the signed client_id and still allowed by `dcrRedirectUriPatterns`
-   *    (re-derived by `getClient`). Returns
+   *    (re-derived by `getClient`). Only the port of a loopback HTTP URI may
+   *    differ (RFC 8252 §7.3, as the SDK's `/authorize` check allows); the
+   *    requested URI itself must also pass `dcrRedirectUriPatterns`. Returns
    *    `unknown_client` when the id is unrecognised / expired / forged.
    */
   async checkRedirectUri(clientId: string, uri: string): Promise<'ok' | 'unknown_client' | 'unregistered'> {
@@ -435,7 +440,12 @@ export class StatelessDcrClientStore implements OAuthRegisteredClientsStore {
     }
     const info = await this.getClient(clientId);
     if (!info) return 'unknown_client';
-    return info.redirect_uris.includes(uri) ? 'ok' : 'unregistered';
+    // getClient filters the registered URIs; the port relaxation must not let a
+    // requested URI escape a pattern that pins the port.
+    if (!this.isAllowedDcrRedirect(uri)) return 'unregistered';
+    return info.redirect_uris.some((registered) => matchesRegisteredDcrRedirectUri(uri, registered))
+      ? 'ok'
+      : 'unregistered';
   }
 
   // ── Internals: encode / decode / sign / verify ──
