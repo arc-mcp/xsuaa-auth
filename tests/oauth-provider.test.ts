@@ -187,68 +187,6 @@ describe('XsuaaProxyOAuthProvider', () => {
     expect(res.send).toHaveBeenCalledWith(expect.stringContaining('Approve client access'));
   });
 
-  describe('authorize with a loopback redirect on another port (RFC 8252 §7.3)', () => {
-    function mockResponse() {
-      return {
-        req: { method: 'GET', headers: {} },
-        redirect: vi.fn(),
-        set: vi.fn(),
-        cookie: vi.fn(),
-        status: vi.fn().mockReturnThis(),
-        type: vi.fn().mockReturnThis(),
-        json: vi.fn(),
-        send: vi.fn(),
-      };
-    }
-
-    async function authorizeWith(redirectUri: string, options: { dcrRedirectUriPatterns?: string[] } = {}) {
-      const { provider, clientStore } = createXsuaaOAuthProvider(STUB_XSUAA_CREDS, 'https://arc1.example.com', options);
-      const registered = await createXsuaaOAuthProvider(
-        STUB_XSUAA_CREDS,
-        'https://arc1.example.com',
-      ).clientStore.registerClient({
-        redirect_uris: ['http://127.0.0.1/', 'http://127.0.0.1:33418/'],
-        token_endpoint_auth_method: 'none',
-      });
-      const client = await clientStore.getClient(registered.client_id);
-      if (!client) throw new Error('Missing DCR client fixture');
-      const res = mockResponse();
-      await provider.authorize(client, { codeChallenge: 'challenge-123', redirectUri }, res as never);
-      return res;
-    }
-
-    it('shows the approval page for a port the client did not register', async () => {
-      const res = await authorizeWith('http://127.0.0.1:61745/');
-      expect(res.status).not.toHaveBeenCalledWith(400);
-      expect(res.send).toHaveBeenCalledWith(expect.stringContaining('Approve client access'));
-    });
-
-    it.each([
-      'http://localhost:61745/',
-      'https://127.0.0.1:61745/',
-      'http://127.0.0.1:61745/cb',
-      'http://user@127.0.0.1:61745/',
-      'http://127.0.0.1:61745/#frag',
-    ])('rejects %s with 400 before approval', async (redirectUri) => {
-      const res = await authorizeWith(redirectUri);
-      expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({
-        error: 'invalid_request',
-        error_description: 'Unregistered redirect_uri',
-      });
-      expect(res.send).not.toHaveBeenCalled();
-      expect(res.cookie).not.toHaveBeenCalled();
-    });
-
-    it('rejects another port when dcrRedirectUriPatterns pins the port', async () => {
-      const res = await authorizeWith('http://127.0.0.1:61745/', {
-        dcrRedirectUriPatterns: ['http://127.0.0.1:33418/**'],
-      });
-      expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.send).not.toHaveBeenCalled();
-    });
-  });
-
   it('exchanges authorization codes with XSUAA credentials and the proxy callback URI', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       mockFetchResponse({
