@@ -491,6 +491,109 @@ describe('StatelessDcrClientStore.checkRedirectUri (fail-closed)', () => {
   });
 });
 
+describe('StatelessDcrClientStore.checkRedirectUri loopback ports (RFC 8252 §7.3)', () => {
+  // VS Code registers both and falls back to a random port when 33418 is taken.
+  const VS_CODE_LOOPBACK = ['http://127.0.0.1/', 'http://127.0.0.1:33418/'];
+
+  it.each([
+    [VS_CODE_LOOPBACK, 'http://127.0.0.1:61745/'],
+    [VS_CODE_LOOPBACK, 'http://127.0.0.1:33418/'],
+    [VS_CODE_LOOPBACK, 'http://127.0.0.1/'],
+    [['http://localhost:6274/oauth/callback'], 'http://localhost:50123/oauth/callback'],
+    [['http://localhost/oauth/callback'], 'http://localhost:50123/oauth/callback'],
+    [['http://localhost:6274/oauth/callback'], 'http://localhost/oauth/callback'],
+    [['http://[::1]:3000/cb?mode=Read'], 'http://[::1]:49152/cb?mode=Read'],
+    [['http://127.0.0.1:33418'], 'http://127.0.0.1:61745'],
+  ])('accepts a loopback redirect that differs only in the port: %j → %s', async (redirect_uris, requested) => {
+    const store = makeStore();
+    const reg = await store.registerClient({ redirect_uris, token_endpoint_auth_method: 'none' });
+    expect(await store.checkRedirectUri(reg.client_id, requested)).toBe('ok');
+  });
+
+  it.each([
+    ['scheme', 'https://127.0.0.1:61745/cb?x=1'],
+    ['host localhost', 'http://localhost:61745/cb?x=1'],
+    ['host [::1]', 'http://[::1]:61745/cb?x=1'],
+    ['host spelled as 127.1', 'http://127.1:61745/cb?x=1'],
+    ['host spelled in hex', 'http://0x7f.0.0.1:61745/cb?x=1'],
+    ['host with a trailing dot', 'http://127.0.0.1.:61745/cb?x=1'],
+    ['path', 'http://127.0.0.1:61745/cb/?x=1'],
+    ['path case', 'http://127.0.0.1:61745/CB?x=1'],
+    ['path with dot segments', 'http://127.0.0.1:61745/a/../cb?x=1'],
+    ['missing path', 'http://127.0.0.1:61745?x=1'],
+    ['query value', 'http://127.0.0.1:61745/cb?x=2'],
+    ['extra query parameter', 'http://127.0.0.1:61745/cb?x=1&y=2'],
+    ['missing query', 'http://127.0.0.1:61745/cb'],
+    ['encoded query', 'http://127.0.0.1:61745/cb%3Fx=1'],
+    ['userinfo', 'http://user@127.0.0.1:61745/cb?x=1'],
+    ['userinfo with password', 'http://user:secret@127.0.0.1:61745/cb?x=1'],
+    ['fragment', 'http://127.0.0.1:61745/cb?x=1#frag'],
+    ['empty fragment', 'http://127.0.0.1:61745/cb?x=1#'],
+    ['port out of range', 'http://127.0.0.1:65536/cb?x=1'],
+    ['non-numeric port', 'http://127.0.0.1:x/cb?x=1'],
+    ['authority smuggling via userinfo', 'http://127.0.0.1:61745@attacker.example/cb?x=1'],
+    ['authority smuggling via backslash', 'http://127.0.0.1:61745\\@attacker.example/cb?x=1'],
+    ['unparseable URI', 'not a URI'],
+  ])('rejects a loopback redirect that differs in more than the port (%s): %s', async (_case, requested) => {
+    const store = makeStore();
+    const reg = await store.registerClient({
+      redirect_uris: ['http://127.0.0.1:33418/cb?x=1'],
+      token_endpoint_auth_method: 'none',
+    });
+    expect(await store.checkRedirectUri(reg.client_id, requested)).toBe('unregistered');
+  });
+
+  it('does not cross-match localhost and 127.0.0.1 in either direction', async () => {
+    const store = makeStore();
+    const localhost = await store.registerClient({ redirect_uris: ['http://localhost:6274/cb'] });
+    const ipv4 = await store.registerClient({ redirect_uris: ['http://127.0.0.1:6274/cb'] });
+    expect(await store.checkRedirectUri(localhost.client_id, 'http://127.0.0.1:6275/cb')).toBe('unregistered');
+    expect(await store.checkRedirectUri(localhost.client_id, 'http://127.0.0.1:6274/cb')).toBe('unregistered');
+    expect(await store.checkRedirectUri(ipv4.client_id, 'http://localhost:6275/cb')).toBe('unregistered');
+    expect(await store.checkRedirectUri(ipv4.client_id, 'http://localhost:6274/cb')).toBe('unregistered');
+  });
+
+  it.each([
+    ['https://app.example.com:8443/cb', 'https://app.example.com:9443/cb'],
+    ['https://app.example.com/cb', 'https://app.example.com:8443/cb'],
+    ['https://localhost:8443/cb', 'https://localhost:9443/cb'],
+    ['https://127.0.0.1:8443/cb', 'https://127.0.0.1:9443/cb'],
+    ['cursor://anysphere.cursor-mcp/cb', 'cursor://anysphere.cursor-mcp:1234/cb'],
+  ])('keeps exact matching outside loopback HTTP: %s does not admit %s', async (registered, requested) => {
+    const store = makeStore();
+    const reg = await store.registerClient({ redirect_uris: [registered] });
+    expect(await store.checkRedirectUri(reg.client_id, registered)).toBe('ok');
+    expect(await store.checkRedirectUri(reg.client_id, requested)).toBe('unregistered');
+  });
+
+  it('applies dcrRedirectUriPatterns to the requested URI, so a pattern that pins the port still binds', async () => {
+    const earlier = await makeStore().registerClient({
+      redirect_uris: VS_CODE_LOOPBACK,
+      token_endpoint_auth_method: 'none',
+    });
+
+    const pinned = makeStore({ dcrRedirectUriPatterns: ['http://127.0.0.1:33418/**'] });
+    expect(await pinned.checkRedirectUri(earlier.client_id, 'http://127.0.0.1:33418/')).toBe('ok');
+    expect(await pinned.checkRedirectUri(earlier.client_id, 'http://127.0.0.1:61745/')).toBe('unregistered');
+
+    const portless = makeStore({ dcrRedirectUriPatterns: ['http://127.0.0.1/**'] });
+    expect(await portless.checkRedirectUri(earlier.client_id, 'http://127.0.0.1/')).toBe('ok');
+    expect(await portless.checkRedirectUri(earlier.client_id, 'http://127.0.0.1:61745/')).toBe('unregistered');
+
+    const anyPort = makeStore({ dcrRedirectUriPatterns: ['http://127.0.0.1:*/**'] });
+    expect(await anyPort.checkRedirectUri(earlier.client_id, 'http://127.0.0.1:61745/')).toBe('ok');
+
+    const none = makeStore({ dcrRedirectUriPatterns: [] });
+    expect(await none.checkRedirectUri(earlier.client_id, 'http://127.0.0.1:61745/')).toBe('unregistered');
+  });
+
+  it('leaves the default client on its pattern policy', async () => {
+    const store = makeStore({ dcrRedirectUriPatterns: [] });
+    expect(await store.checkRedirectUri(XSUAA_ID, 'http://localhost:50123/oauth/callback')).toBe('ok');
+    expect(await store.checkRedirectUri(XSUAA_ID, 'http://127.0.0.1:50123/oauth/callback')).toBe('unregistered');
+  });
+});
+
 describe('StatelessDcrClientStore default TTL', () => {
   it('defaults to 30 days when ttlSeconds is not provided', async () => {
     let nowMs = 1_700_000_000_000;
