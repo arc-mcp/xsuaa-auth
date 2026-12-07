@@ -64,9 +64,10 @@ if (process.env.VCAP_SERVICES) {
     clientIdPrefix: 'example-',
     resourceName: 'Example MCP Server',
     // Narrow `redirectUriPatterns` and `defaultRedirectUris` together for the
-    // pre-registered client. DCR uses its own scheme policy and exact URI matching;
-    // these patterns do not restrict DCR HTTPS domains. To restrict those too,
-    // set dcrRedirectUriPatterns (README: Redirect validation). Approval stays mandatory.
+    // pre-registered client. DCR uses its own scheme policy and exact URI matching
+    // (only a loopback HTTP port may differ); these patterns do not restrict DCR
+    // HTTPS domains. To restrict those too, set dcrRedirectUriPatterns (README:
+    // Redirect validation). Approval stays mandatory.
   };
 }
 
