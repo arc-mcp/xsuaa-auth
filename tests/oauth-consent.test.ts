@@ -247,6 +247,105 @@ describe('OAuth proxy client consent', () => {
     expect(exchange).toHaveBeenCalledOnce();
   });
 
+  describe('loopback redirect on a port the client did not register (RFC 8252 §7.3)', () => {
+    // VS Code registers both and falls back to a random port when 33418 is taken.
+    const VS_CODE_REDIRECTS = ['https://vscode.dev/redirect', 'http://127.0.0.1/', 'http://127.0.0.1:33418/'];
+    const RANDOM_PORT = 'http://127.0.0.1:61745/';
+
+    async function registerVsCode(app: express.Express) {
+      const registration = await request(app)
+        .post('/register')
+        .send({ client_name: 'Loopback client', redirect_uris: VS_CODE_REDIRECTS, token_endpoint_auth_method: 'none' });
+      expect(registration.status).toBe(201);
+      return registration.body.client_id as string;
+    }
+
+    it('completes authorize, approval, callback and token exchange', async () => {
+      const { app } = buildApp();
+      const clientId = await registerVsCode(app);
+      const params = authorization(clientId, RANDOM_PORT);
+      const page = await request(app).get('/authorize').query(params);
+      expect(page.status).toBe(200);
+      expect(page.text).toContain(RANDOM_PORT);
+      const approved = await request(app)
+        .post('/authorize')
+        .set('Origin', appUrl)
+        .set('Cookie', responseCookies(page))
+        .type('form')
+        .send({ ...consentFields(page.text), consent_action: 'approve' });
+      expect(approved.status).toBe(302);
+      const upstream = new URL(approved.headers.location);
+      expect(upstream.searchParams.get('redirect_uri')).toBe(`${appUrl}/oauth/callback`);
+
+      const callback = await request(app)
+        .get('/oauth/callback')
+        .set('Cookie', responseCookies(approved))
+        .query({ state: upstream.searchParams.get('state'), code: 'approved-code' });
+      expect(callback.status).toBe(302);
+      const target = new URL(callback.headers.location);
+      expect(`${target.origin}${target.pathname}`).toBe(RANDOM_PORT);
+      expect(target.searchParams.get('state')).toBe(params.state);
+      const code = target.searchParams.get('code');
+
+      const exchange = vi.fn(async (_url: string, init: RequestInit) => {
+        const fields = new URLSearchParams(init.body as string);
+        expect(fields.get('code')).toBe('approved-code');
+        // XSUAA only ever saw this server's callback, whatever port the client listens on.
+        expect(fields.get('redirect_uri')).toBe(`${appUrl}/oauth/callback`);
+        return new Response(JSON.stringify({ access_token: 'synthetic-access', token_type: 'bearer' }));
+      });
+      vi.stubGlobal('fetch', exchange);
+      const tokenRequest = (redirectUri: string) =>
+        request(app).post('/token').type('form').send({
+          grant_type: 'authorization_code',
+          client_id: clientId,
+          code,
+          code_verifier: verifier,
+          redirect_uri: redirectUri,
+        });
+
+      // The local code stays bound to the exact URI the client used, port included.
+      for (const other of ['http://127.0.0.1:33418/', 'http://127.0.0.1/', 'http://127.0.0.1:61746/']) {
+        const rejected = await tokenRequest(other);
+        expect(rejected.status).toBe(400);
+        expect(rejected.body.error).toBe('invalid_grant');
+      }
+      expect(exchange).not.toHaveBeenCalled();
+
+      const token = await tokenRequest(RANDOM_PORT);
+      expect(token.status).toBe(200);
+      expect(token.body.access_token).toBe('synthetic-access');
+      expect(exchange).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      'http://localhost:61745/',
+      'http://127.0.0.1:61745/other',
+      'http://user:secret@127.0.0.1:61745/',
+      'http://127.0.0.1:61745/#frag',
+    ])('answers 400 before approval for %s', async (redirectUri) => {
+      const { app } = buildApp();
+      const clientId = await registerVsCode(app);
+      const response = await request(app).get('/authorize').query(authorization(clientId, redirectUri));
+      expect(response.status).toBe(400);
+      expect(response.body.error).toBe('invalid_request');
+      expect(response.headers.location).toBeUndefined();
+      expect(response.headers['set-cookie']).toBeUndefined();
+    });
+
+    it('answers 400 before approval when dcrRedirectUriPatterns pins the port', async () => {
+      const { app } = buildApp({
+        dcrRedirectUriPatterns: ['https://vscode.dev/redirect', 'http://127.0.0.1:33418/**'],
+      });
+      const clientId = await registerVsCode(buildApp().app);
+      const response = await request(app).get('/authorize').query(authorization(clientId, RANDOM_PORT));
+      expect(response.status).toBe(400);
+      expect(response.headers['set-cookie']).toBeUndefined();
+      const allowed = await request(app).get('/authorize').query(authorization(clientId, 'http://127.0.0.1:33418/'));
+      expect(allowed.status).toBe(200);
+    });
+  });
+
   it.each(['GET', 'POST'])('initial %s requests cannot approve through query parameters', async (method) => {
     const { app } = buildApp();
     const flow = await begin(app);

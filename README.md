@@ -379,7 +379,13 @@ instances. DCR registrations are separate and unaffected.
 
 DCR registration separately accepts HTTPS, loopback HTTP and the known schemes
 `claude:`, `cursor:`, `vscode:` and `vscode-insiders:`; patterns can permit extra
-custom schemes. DCR callbacks must exactly match a URI in the signed registration.
+custom schemes. DCR authorization and callbacks must exactly match a URI in the
+signed registration, with one exception (RFC 8252 §7.3, as in the MCP SDK's
+`/authorize` check): between two loopback HTTP URIs on the same host (`localhost`,
+`127.0.0.1` or `[::1]`), the port may differ, because native clients such as VS Code
+fall back to a random port. Scheme, host, path and query must still be identical;
+`localhost` and `127.0.0.1` do not match each other, and userinfo or a fragment in
+the requested URI is refused.
 Narrowing the patterns does **not** restrict DCR HTTPS domains or known schemes.
 To restrict them, set `dcrRedirectUriPatterns` (same glob syntax; schemes and hosts
 are case-insensitive, paths and queries are case-sensitive; write hosts in ASCII
@@ -388,6 +394,9 @@ form). It only narrows the policy above: extra custom schemes still need a
 policy. If **any** redirect URI fails to match, the whole registration is rejected
 with HTTP 400 `invalid_client_metadata`. Allowlist every URI a client registers;
 for example, `http://127.0.0.1:*/**` does not cover port-less `http://127.0.0.1/`.
+The URI of each authorization request must match the patterns too, so a pattern that
+pins a loopback port (`http://127.0.0.1:33418/**`) also rejects a request on another
+port; allow `http://127.0.0.1:*/**` to keep the port flexible.
 
 Earlier signed client IDs are filtered at lookup. Excluded URIs are ignored while
 the restriction applies; widening the policy restores them. A client without an
