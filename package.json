@@ -90,7 +90,7 @@
     "@types/node": "^22.20.8",
     "@types/supertest": "^7.2.1",
     "@vitest/coverage-v8": "^5.1.2",
-    "audit-ci": "7.1.1",
+    "audit-ci": "8.0.1",
     "express": "^5.2.1",
     "husky": "^9.1.7",
     "jose": "^6.3.1",
