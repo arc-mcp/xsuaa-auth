@@ -143,51 +143,22 @@ export function matchesDcrRedirectPattern(uri: string, patterns: readonly string
   });
 }
 
-/**
- * Literal loopback HTTP redirect URI: lowercase `http://`, one of the loopback hosts
- * the MCP SDK's `/authorize` handler relaxes, an optional port, then the path and
- * query. Anything else between the host and the path (userinfo, a backslash, another
- * spelling of the address) does not match.
- */
-const LOOPBACK_HTTP_REDIRECT = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?([/?][^#]*)?$/;
+/** The port of a loopback HTTP URI. Userinfo, a fragment or another host spelling does not match. */
+const LOOPBACK_PORT = /^(http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])):\d{1,5}(?=(?:[/?][^#]*)?$)/;
 
 /**
  * Does a requested DCR redirect URI match one URI of the signed registration?
  *
- * Exact string match, with one exception from RFC 8252 §7.3: when both are loopback
- * HTTP URIs, the port may differ. Native clients listen on an ephemeral port; VS Code,
- * for example, registers `http://127.0.0.1/` and `http://127.0.0.1:33418/` and uses a
- * random port when 33418 is taken. The MCP SDK's `/authorize` handler already allows
- * this, so the callback must not be stricter.
- *
- * Narrower than the SDK's `redirectUriMatches`, which compares parsed fields only:
- * scheme, host, path and query must be literally identical, so userinfo, fragments
- * (both refused at registration), alternative host spellings (`127.1`, a trailing
- * dot), dot segments and HTTPS are not relaxed. `localhost`, `127.0.0.1` and `[::1]`
- * never match each other. The caller applies `dcrRedirectUriPatterns` to the
- * requested URI separately, so an operator pattern that pins a port still binds.
+ * Exact string match, except that the port of a loopback HTTP URI may differ (RFC 8252
+ * §7.3). VS Code, for example, registers `http://127.0.0.1/` and `http://127.0.0.1:33418/`
+ * and uses a random port when 33418 is taken. The MCP SDK's `/authorize` handler already
+ * allows this, so the callback must not be stricter. The SDK compares parsed fields; here
+ * everything except the port stays literal. The caller applies `dcrRedirectUriPatterns`
+ * to the requested URI separately.
  */
 export function matchesRegisteredDcrRedirectUri(requested: string, registered: string): boolean {
-  if (requested === registered) return true;
-  const req = LOOPBACK_HTTP_REDIRECT.exec(requested);
-  const reg = LOOPBACK_HTTP_REDIRECT.exec(registered);
-  if (!req || !reg || req[1] !== reg[1] || (req[2] ?? '') !== (reg[2] ?? '')) return false;
-  // The literal shape is necessary, not sufficient: the WHATWG parse must agree that
-  // only the port differs (and refuse a port above 65535).
-  try {
-    const reqUrl = new URL(requested);
-    const regUrl = new URL(registered);
-    return (
-      reqUrl.username === '' &&
-      reqUrl.password === '' &&
-      reqUrl.hostname === regUrl.hostname &&
-      reqUrl.pathname === regUrl.pathname &&
-      reqUrl.search === regUrl.search &&
-      reqUrl.hash === ''
-    );
-  } catch {
-    return false;
-  }
+  const withoutPort = (uri: string) => uri.replace(LOOPBACK_PORT, '$1');
+  return requested === registered || (URL.canParse(requested) && withoutPort(requested) === withoutPort(registered));
 }
 
 /**
