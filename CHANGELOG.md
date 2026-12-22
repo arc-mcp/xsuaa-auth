@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.0.0-beta.1](https://github.com/arc-mcp/xsuaa-auth/compare/v2.0.0-beta...v2.0.0-beta.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **btp:** remove the extra token request from principal propagation ([#144](https://github.com/arc-mcp/xsuaa-auth/issues/144)) ([ab5e012](https://github.com/arc-mcp/xsuaa-auth/commit/ab5e012e86bd02772204ad2c6c0946055c4b4150))
+* **oauth:** accept a DCR loopback redirect on another port ([#131](https://github.com/arc-mcp/xsuaa-auth/issues/131)) ([78629f5](https://github.com/arc-mcp/xsuaa-auth/commit/78629f515e2c997cbd054c42fa935cf5d8a2318e))
+
 ## [2.0.0-beta](https://github.com/arc-mcp/xsuaa-auth/compare/v1.2.2...v2.0.0-beta) (2026-11-19)
 
 
