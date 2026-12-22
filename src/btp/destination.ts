@@ -5,7 +5,7 @@
  * to the Destination Service API — works with BasicAuth destinations without a
  * user JWT. Per-user principal-propagation path (`lookupDestinationWithUserToken`)
  * uses SAP Cloud SDK's `getDestination()` for automatic token management and
- * per-user caching, with a jwt-bearer "Option 2" fallback.
+ * per-user caching.
  *
  * The package returns credentials + a proxy descriptor; it never applies them.
  * What to do when no PP token is produced is consumer policy.
@@ -345,13 +345,10 @@ export async function lookupDestination(
  * This is the key API for per-user SAP authentication:
  * 1. Caller passes the user's JWT (from XSUAA/OIDC)
  * 2. SDK calls the Destination Service with X-User-Token header
- * 3. For PrincipalPropagation destinations: returns SAP-Connectivity-Authentication header
+ * 3. For PrincipalPropagation destinations: returns the user's JWT as SAP-Connectivity-Authentication
  * 4. For OAuth2SAMLBearerAssertion destinations: returns a Bearer token
  *
- * Includes a jwt-bearer fallback (Option 2) when the Destination Service returns
- * no auth tokens — uses direct fetch to the Connectivity Service token URL.
- *
- * @param btpConfig - BTP service credentials (needed for jwt-bearer fallback only)
+ * @param btpConfig - BTP service credentials (PrincipalPropagation needs a Connectivity binding)
  */
 export async function lookupDestinationWithUserToken(
   btpConfig: BTPConfig,
@@ -510,11 +507,6 @@ async function lookupDestinationWithUserTokenInternal(
         tokens.bearerToken = token.value || token.http_header?.value?.replace(/^Bearer\s+/i, '');
       }
     }
-  } else {
-    logger.warn('Destination Service returned no authTokens — trying jwt-bearer exchange fallback', {
-      destination: destinationName,
-      authentication: dest.Authentication,
-    });
   }
 
   // SAMLAssertion flow (e.g. S/4HANA Public Cloud developer extensibility — same flow BAS uses).
@@ -533,80 +525,12 @@ async function lookupDestinationWithUserTokenInternal(
     }
   }
 
-  // ─── PP jwt-bearer fallback (Option 2) ─────────────────────────────
-  //
-  // Background: The BTP Destination Service SHOULD return authTokens containing
-  // the SAP-Connectivity-Authentication header for PrincipalPropagation destinations.
-  // In practice, it often returns NO authTokens (empty response). This is a known
-  // issue — the Destination Service simply omits the field.
-  //
-  // Workaround: We perform a jwt-bearer token exchange with the Connectivity
-  // Service's XSUAA to verify the user JWT is valid. If the exchange succeeds,
-  // we send the ORIGINAL user JWT as SAP-Connectivity-Authentication (Option 2
-  // per SAP docs page 211). The Cloud Connector extracts the user identity from
-  // this header and generates the X.509 certificate.
-  //
-  // Why Option 2 and not Option 1?
-  // - Option 1 sends the EXCHANGED token as Proxy-Authorization
-  // - The CC couldn't extract the principal from the exchanged token
-  //   (CC trace: "no principal available, injecting empty certificate")
-  // - Option 2 sends the ORIGINAL user JWT as SAP-Connectivity-Authentication
-  //   + regular connectivity proxy token as Proxy-Authorization
-  // - The CC successfully extracts the user email from the original JWT
-  //
-  // Reference: SAP BTP Connectivity docs page 209-213
-  // https://help.sap.com/docs/connectivity/sap-btp-connectivity-cf/configure-principal-propagation-via-user-exchange-token
+  // PrincipalPropagation: the SDK returns no auth token for it. As SAP documents, send the user's own
+  // JWT; the Cloud Connector validates it and issues the user certificate. (With an exchanged token as
+  // Proxy-Authorization, the connector found no principal.)
+  // https://help.sap.com/docs/CP_CONNECTIVITY/cca91383641e40ffbe03bdc78f00f681/67b0b94f09f2446598787eea0855e56b.html
   if (!tokens.sapConnectivityAuth && dest.Authentication === 'PrincipalPropagation' && btpConfig.connectivityClientId) {
-    logger.info('PP jwt-bearer exchange: attempting direct exchange with Connectivity Service', {
-      destination: destinationName,
-    });
-
-    try {
-      // Exchange user JWT via jwt-bearer grant type with Connectivity Service credentials.
-      // This validates the user JWT and proves we have a legitimate user token.
-      // The exchange itself isn't used for auth — we use the original JWT instead.
-      await withBtpRequestTimeout(btpConfig.requestTimeoutMs, async (signal) => {
-        const exchangeResp = await fetch(btpConfig.connectivityTokenUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({
-            grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-            client_id: btpConfig.connectivityClientId,
-            client_secret: btpConfig.connectivitySecret,
-            assertion: userJwt,
-            token_format: 'jwt',
-            response_type: 'token',
-          }).toString(),
-          signal,
-        });
-
-        if (exchangeResp.ok) {
-          await exchangeResp.json(); // consume response body
-
-          // Option 2: Send the ORIGINAL user JWT as SAP-Connectivity-Authentication.
-          // The CC reads this header, extracts the user identity (email), and generates
-          // a short-lived X.509 certificate with CN=${email}. The regular connectivity
-          // proxy token (from btpProxy.getProxyToken()) is sent as Proxy-Authorization.
-          tokens.sapConnectivityAuth = `Bearer ${userJwt}`;
-
-          logger.info('PP: using Option 2 (SAP-Connectivity-Authentication with original JWT)', {
-            destination: destinationName,
-          });
-        } else {
-          const errText = await exchangeResp.text();
-          logger.error('PP jwt-bearer exchange: failed', {
-            destination: destinationName,
-            status: exchangeResp.status,
-            error: errText.slice(0, 300),
-          });
-        }
-      });
-    } catch (err) {
-      logger.error('PP jwt-bearer exchange: error', {
-        destination: destinationName,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    tokens.sapConnectivityAuth = `Bearer ${userJwt}`;
   }
 
   logger.info('BTP destination resolved (per-user)', {
