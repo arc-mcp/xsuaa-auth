@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.4](https://github.com/arc-mcp/xsuaa-auth/compare/v1.2.3...v1.2.4) (2026-12-22)
+
+
+### Bug Fixes
+
+* **btp:** remove the extra token request from principal propagation ([#145](https://github.com/arc-mcp/xsuaa-auth/issues/145)) ([1126a7b](https://github.com/arc-mcp/xsuaa-auth/commit/1126a7bf5764d8331a200f6ac6acd4ac68b3103f))
+
 ## [1.2.3](https://github.com/arc-mcp/xsuaa-auth/compare/v1.2.2...v1.2.3) (2026-12-22)
 
 
