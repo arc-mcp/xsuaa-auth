@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.3](https://github.com/arc-mcp/xsuaa-auth/compare/v1.2.2...v1.2.3) (2026-12-22)
+
+
+### Bug Fixes
+
+* **oauth:** accept a DCR loopback redirect on another port ([#142](https://github.com/arc-mcp/xsuaa-auth/issues/142)) ([a45f16f](https://github.com/arc-mcp/xsuaa-auth/commit/a45f16fe58f8d70e74f48e6945b9a22361e684e4))
+
 ## [1.2.2](https://github.com/arc-mcp/xsuaa-auth/compare/v1.2.1...v1.2.2) (2026-11-16)
 
 
