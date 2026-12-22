@@ -2,7 +2,7 @@ name: Release
 
 on:
   push:
-    branches: [main]
+    branches: [1.x]
 
 permissions:
   contents: read
@@ -19,6 +19,8 @@ jobs:
     steps:
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7  # v5
         id: release
+        with:
+          target-branch: 1.x
         # No release-type here — the action reads release-please-config.json,
         # which sets release-type: node + bump-minor-pre-major: true so breaking
         # changes only bump the minor version while the package is pre-1.0.0.
