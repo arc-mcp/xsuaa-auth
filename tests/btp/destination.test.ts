@@ -4,8 +4,7 @@
  * Ported from arc-1 `tests/unit/adt/btp-pp.test.ts`. Adaptations for the package:
  *   - imported from `@arc-mcp/xsuaa-auth/btp` (here via `../../src/btp.js`),
  *   - adds the package's JWT-shape guard test (a non-JWT — e.g. an api-key — throws),
- *   - `@sap-cloud-sdk/connectivity`'s `getDestination` is mocked; the jwt-bearer
- *     "Option 2" fallback path mocks the global `fetch`.
+ *   - `@sap-cloud-sdk/connectivity`'s `getDestination` and the global `fetch` are mocked.
  *
  * A valid SDK happy-path needs the userJwt to be a 3-segment string (the guard);
  * the segments need not be cryptographically valid — the SDK is mocked.
@@ -697,89 +696,36 @@ describe('lookupDestinationWithUserToken', () => {
     expect(result.destination.CloudConnectorLocationId).toBe('LOC2');
   });
 
-  // ── Option-2 jwt-bearer fallback ──
-  it('falls back to jwt-bearer exchange (Option 2) when the SDK returns no auth tokens for a PP destination', async () => {
-    mockGetDestination.mockResolvedValueOnce({
-      name: 'SAP_PP',
-      url: 'http://sap:50000',
-      authentication: 'PrincipalPropagation',
-      proxyType: 'OnPremise',
-      username: '',
-      password: '',
-      authTokens: null,
-    });
+  // ── PrincipalPropagation: the SDK returns no auth tokens ──
+  const ppDestination = {
+    name: 'SAP_PP',
+    url: 'http://sap:50000',
+    authentication: 'PrincipalPropagation',
+    proxyType: 'OnPremise',
+    username: '',
+    password: '',
+    authTokens: null,
+  };
 
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ access_token: 'exchanged-token', expires_in: 3600 }),
-    });
+  it('sends the user JWT to the Cloud Connector without another token request', async () => {
+    mockGetDestination.mockResolvedValueOnce(ppDestination);
 
     const result = await lookupDestinationWithUserToken(TEST_BTP_CONFIG, 'SAP_PP', USER_JWT);
 
-    expect(mockFetch).toHaveBeenCalledOnce();
-    const [fetchUrl, fetchOpts] = mockFetch.mock.calls[0] as [string, { body: string }];
-    expect(fetchUrl).toBe(TEST_BTP_CONFIG.connectivityTokenUrl);
-    expect(fetchOpts.body).toContain('grant_type=urn');
-    expect(fetchOpts.body).toContain(`assertion=${encodeURIComponent(USER_JWT)}`);
-
-    // Option 2: the ORIGINAL user JWT is used as SAP-Connectivity-Authentication.
-    expect(result.authTokens.sapConnectivityAuth).toBe(`Bearer ${USER_JWT}`);
+    expect(result.authTokens).toEqual({ sapConnectivityAuth: `Bearer ${USER_JWT}` });
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
-  it('does NOT set sapConnectivityAuth when the jwt-bearer exchange itself fails (logs, returns empty)', async () => {
-    mockGetDestination.mockResolvedValueOnce({
-      name: 'SAP_PP',
-      url: 'http://sap:50000',
-      authentication: 'PrincipalPropagation',
-      proxyType: 'OnPremise',
-      username: '',
-      password: '',
-      authTokens: null,
-    });
-    mockFetch.mockResolvedValueOnce({ ok: false, status: 401, text: async () => 'unauthorized' });
+  it('returns no propagated identity without a Connectivity binding', async () => {
+    mockGetDestination.mockResolvedValueOnce(ppDestination);
 
-    const result = await lookupDestinationWithUserToken(TEST_BTP_CONFIG, 'SAP_PP', USER_JWT);
-    expect(result.authTokens.sapConnectivityAuth).toBeUndefined();
-  });
+    const result = await lookupDestinationWithUserToken(
+      { ...TEST_BTP_CONFIG, connectivityClientId: '' },
+      'SAP_PP',
+      USER_JWT,
+    );
 
-  it('does NOT set sapConnectivityAuth when the jwt-bearer exchange throws a network error', async () => {
-    mockGetDestination.mockResolvedValueOnce({
-      name: 'SAP_PP',
-      url: 'http://sap:50000',
-      authentication: 'PrincipalPropagation',
-      proxyType: 'OnPremise',
-      username: '',
-      password: '',
-      authTokens: null,
-    });
-    mockFetch.mockRejectedValueOnce(new Error('network down'));
-
-    const result = await lookupDestinationWithUserToken(TEST_BTP_CONFIG, 'SAP_PP', USER_JWT);
-    expect(result.authTokens.sapConnectivityAuth).toBeUndefined();
-  });
-
-  it('aborts a stalled jwt-bearer fallback and returns no propagated identity', async () => {
-    vi.useFakeTimers();
-    mockGetDestination.mockResolvedValueOnce({
-      name: 'SAP_PP',
-      url: 'http://sap:50000',
-      authentication: 'PrincipalPropagation',
-      proxyType: 'OnPremise',
-      username: '',
-      password: '',
-      authTokens: null,
-    });
-    let exchangeSignal: AbortSignal | undefined;
-    mockFetch.mockImplementationOnce((_url, init?: RequestInit) => {
-      exchangeSignal = init?.signal ?? undefined;
-      return rejectWhenAborted(init?.signal);
-    });
-
-    const result = lookupDestinationWithUserToken({ ...TEST_BTP_CONFIG, requestTimeoutMs: 25 }, 'SAP_PP', USER_JWT);
-    await vi.advanceTimersByTimeAsync(25);
-
-    await expect(result).resolves.toMatchObject({ authTokens: {} });
-    expect(exchangeSignal?.aborted).toBe(true);
+    expect(result.authTokens).toEqual({});
   });
 });
 
