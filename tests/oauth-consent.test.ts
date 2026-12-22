@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import * as sdkAuthorize from '@modelcontextprotocol/sdk/server/auth/handlers/authorize.js';
 import express from 'express';
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -259,7 +260,9 @@ describe('OAuth proxy client consent', () => {
       return registration.body.client_id as string;
     }
 
-    it('completes authorize, approval, callback and token exchange', async () => {
+    // MCP SDK before 1.28 refuses another port in its own /authorize check.
+    const itIfSdkAllows = it.runIf('redirectUriMatches' in sdkAuthorize);
+    itIfSdkAllows('completes authorize, approval, callback and token exchange', async () => {
       const { app } = buildApp();
       const clientId = await registerVsCode(app);
       const params = authorization(clientId, RANDOM_PORT);
