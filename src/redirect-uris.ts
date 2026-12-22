@@ -36,7 +36,8 @@ export const XSUAA_DEFAULT_REDIRECT_URIS = [
  *   XSUAA rejects custom schemes such as cursor:// and vscode:// (#812 in ARC-1),
  *   so those client URIs belong only here. Keep patterns narrow.
  * DCR separately uses validateRedirectUri() at registration and exact URI
- * matching at the callback; these patterns only add extra DCR custom schemes.
+ * matching at the callback (only a loopback HTTP port may differ, RFC 8252 §7.3);
+ * these patterns only add extra DCR custom schemes.
  * The separate dcrRedirectUriPatterns option can further restrict DCR redirects.
  *
  * Glob semantics: `*` stays within a host/path segment; `**` can cross segments.
@@ -122,7 +123,8 @@ export function matchesRedirectPattern(
 }
 
 /** DCR admission policy: host/scheme are case-insensitive, path/query are not.
- * Authorization and callback still require the exact registered URI. */
+ * Authorization and callback apply it to the requested URI as well, then compare
+ * that URI with the registration via {@link matchesRegisteredDcrRedirectUri}. */
 export function matchesDcrRedirectPattern(uri: string, patterns: readonly string[]): boolean {
   let parsed: URL;
   try {
@@ -139,6 +141,24 @@ export function matchesDcrRedirectPattern(uri: string, patterns: readonly string
     );
     return redirectPatternToRegExp(normalized, true).test(canonical);
   });
+}
+
+/** The port of a loopback HTTP URI. Userinfo, a fragment or another host spelling does not match. */
+const LOOPBACK_PORT = /^(http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])):\d{1,5}(?=(?:[/?][^#]*)?$)/;
+
+/**
+ * Does a requested DCR redirect URI match one URI of the signed registration?
+ *
+ * Exact string match, except that the port of a loopback HTTP URI may differ (RFC 8252
+ * §7.3). VS Code, for example, registers `http://127.0.0.1/` and `http://127.0.0.1:33418/`
+ * and uses a random port when 33418 is taken. The MCP SDK's `/authorize` handler already
+ * allows this, so the callback must not be stricter. The SDK compares parsed fields; here
+ * everything except the port stays literal. The caller applies `dcrRedirectUriPatterns`
+ * to the requested URI separately.
+ */
+export function matchesRegisteredDcrRedirectUri(requested: string, registered: string): boolean {
+  const withoutPort = (uri: string) => uri.replace(LOOPBACK_PORT, '$1');
+  return requested === registered || (URL.canParse(requested) && withoutPort(requested) === withoutPort(registered));
 }
 
 /**
